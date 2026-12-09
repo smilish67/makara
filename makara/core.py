@@ -131,7 +131,7 @@ class Store:
                     recorded_at=now(), uttered_at=data.get('uttered_at'), occurred_at=data.get('occurred_at'),
                     text=data['text'], fingerprint=fingerprint, consent=True)
         if isinstance(data.get('conversation'), dict):
-            item['conversation'] = {k:str(v)[:200] for k,v in data['conversation'].items() if k in ['session_id','turn_id','role']}
+            item['conversation'] = {k:str(v)[:200] for k,v in data['conversation'].items() if k in ['session_id','turn_id','role','host']}
         self.save('sources', item)
         return item
 

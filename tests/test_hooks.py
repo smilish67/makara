@@ -21,9 +21,29 @@ class HookTests(unittest.TestCase):
         item=json.loads(jobs[0].read_text())
         self.assertEqual(item['data']['allowed_providers'],['openai','honcho'])
         self.assertTrue(item['data']['text'].startswith('[user]'))
+    def test_agy_model_calls_capture_one_input_and_keep_real_resubmissions(self):
+        event = dict(cwd='/allowed', conversationId='s', hookEventName='PreInvocation',
+                     lastUserInput='same words')
+        for n in (0, 1, 2, 3, 0, 1):
+            handle(self.home, dict(event, invocationNum=n))
+        handle(self.home, dict(event, invocationNum=0, lastUserInput='another request'))
+        handle(self.home, dict(event, invocationNum=0, conversationId='other session'))
+        jobs = [json.loads(p.read_text())['data'] for p in (self.home/'outbox').rglob('*.json')]
+        self.assertEqual(len(jobs), 4)
+        self.assertEqual(len({j['conversation']['turn_id'] for j in jobs}), 4)
+
     def test_tool_output_is_not_captured(self):
         handle(self.home,{'cwd':'/allowed','hook_event_name':'PostToolUse','tool_response':'secret'})
         self.assertFalse((self.home/'outbox').exists())
+
+    def test_private_session_excludes_user_reply_and_later_turns(self):
+        event={'cwd':'/allowed','session_id':'one','hook_event_name':'UserPromptSubmit','prompt':'[비공개] synthetic'}
+        handle(self.home,event)
+        handle(self.home,dict(event,hook_event_name='Stop',last_assistant_message='synthetic reply'))
+        handle(self.home,dict(event,prompt='later'))
+        self.assertFalse((self.home/'outbox').exists())
+        handle(self.home,dict(event,session_id='two',prompt='ordinary'))
+        self.assertEqual(len(list((self.home/'outbox').rglob('*.json'))),1)
     def test_unregistered_session_reports_missing_capture_without_storing(self):
         with patch.object(Client,'request',side_effect=AssertionError('Unregistered project must not access service')):
             result=handle(self.home,{'cwd':'/private','hook_event_name':'SessionStart'})
@@ -51,4 +71,6 @@ class HookTests(unittest.TestCase):
         jobs=list((self.home/'outbox').rglob('*.json'))
         self.assertEqual(len(jobs),1)
         item=json.loads(jobs[0].read_text())
-        self.assertEqual(item['data']['conversation'],{'session_id':'conv-1','turn_id':2,'role':'user'})
+        conversation=item['data']['conversation']
+        self.assertEqual((conversation['session_id'],conversation['role']),('conv-1','user'))
+        self.assertTrue(conversation['turn_id'])  # A Makara turn ID; invocationNum restarts per model call.

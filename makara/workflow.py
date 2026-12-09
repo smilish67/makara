@@ -247,8 +247,8 @@ class KnowledgeStore(Store):
         self.scope(principal, source['scope'], 'delete')
         require(source['subject'] == principal['subject'], 'Subject mismatch', 403)
         from .memory import invalidate
-        # Only sources approved for Honcho can enter a memory generation.
-        sent_to_memory = 'honcho' in source.get('allowed_providers', [])
+        # Only sources approved for Honcho can enter a memory generation; Orca notices never do.
+        sent_to_memory = 'honcho' in source.get('allowed_providers', []) and source.get('origin') != 'orca_notification'
         if sent_to_memory:
             invalidate(self, source['scope'], source['subject'])
         result = super().delete_source(principal, ident)

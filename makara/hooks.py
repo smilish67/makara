@@ -6,7 +6,7 @@ import sys
 import uuid
 from .client import Client
 from .core import atomic, digest, now
-from .capture import resolve_target, sanitize
+from .capture import resolve_target, sanitize, strip_machine
 
 
 def _is_antigravity(event):
@@ -24,6 +24,26 @@ def _session_start_response(antigravity, message=None, context_text=None):
     return {'systemMessage': message} if message else {}
 
 
+def _agy_turn(home, scope, session, event, text):
+    # PreInvocation repeats lastUserInput for each model call. Its counter
+    # starts over on the next user message and is not a conversation turn ID.
+    path = home/'capture-receipts'/'antigravity'/digest(json.dumps([scope, session]))
+    previous = json.loads(path.read_text()) if path.is_file() else {}
+    fingerprint = digest(text)
+    number = event.get('invocationNum')
+    step = event.get('stepIdx')
+    reset = number in (0, '0') and (
+        previous.get('number') not in (0, '0', None)
+        or (step is not None and step != previous.get('step'))
+    )
+    if previous.get('fingerprint') == fingerprint and not reset:
+        turn = previous['turn']
+    else:
+        turn = str(uuid.uuid4())
+    atomic(path, json.dumps(dict(fingerprint=fingerprint, turn=turn, number=number, step=step)))
+    return turn
+
+
 def handle(home, event):
     home = Path(home)
     antigravity = _is_antigravity(event)
@@ -39,6 +59,15 @@ def handle(home, event):
                 message='Makara: 플러그인 비활성, 제외 폴더 또는 수집 미등록 상태입니다. 이 세션의 대화는 Makara에 자동 저장되지 않습니다. 수집 상태를 확인하세요.')
         return {}
     client = Client(home, home/'agent-a.token')
+    sid = event.get('conversationId') if antigravity else event.get('session_id')
+    private_marker = home/'private-capture-sessions'/digest(sid) if isinstance(sid,str) and sid else None
+    if private_marker and private_marker.exists():
+        return {}
+    prompt = event.get('lastUserInput') if antigravity else event.get('prompt')
+    if kind in ('UserPromptSubmit','PreInvocation') and isinstance(prompt,str) and prompt.lstrip().startswith('[비공개]'):
+        if private_marker:
+            atomic(private_marker,'private')
+        return _session_start_response(antigravity,message='이 입력부터 Makara 지식 훅의 대화 수집을 중지합니다.')
     if kind == 'SessionStart':
         try:
             if target.get('project_root'):
@@ -59,17 +88,30 @@ def handle(home, event):
     else:
         return {}
     if not isinstance(text,str) or not text.strip(): return {}
+    machine_turns = home/'capture-receipts'/'machine-turns'
+    turn_key = digest(json.dumps([event.get('conversationId') if antigravity else event.get('session_id'), event.get('turn_id')]))
+    if role == 'user':
+        # Orca mail, notices, dispatch briefs, webhook payloads: not the owner's words.
+        text, machine = strip_machine(text)
+        if machine:
+            if event.get('turn_id'):
+                atomic(machine_turns/turn_key, 'machine')
+            return {}
+    elif event.get('turn_id') and (machine_turns/turn_key).exists():
+        return {}  # The answer to a machine-made turn reacts to caller data.
     text=sanitize(text)
     # Public stable hook fields only. No credentials, tool output, or transcript scraping.
     session_id = event.get('conversationId') if antigravity else event.get('session_id')
-    turn_id = event.get('invocationNum', event.get('stepIdx')) if antigravity else event.get('turn_id')
-    key = digest(json.dumps([session_id,turn_id,role,text]))
     # Chunk long turns before queuing; no single source can stall Honcho's message limit.
     chunks=[text[i:i+20000] for i in range(0,len(text),20000)]
     import fcntl
     client.queue.mkdir(parents=True,exist_ok=True)
     with (client.queue/'.lock').open('a') as lease:
         fcntl.flock(lease,fcntl.LOCK_EX)
+        turn_id = event.get('turn_id')
+        if antigravity:
+            turn_id = _agy_turn(home, target.get('project_root') or target['scope'], session_id or cwd, event, text)
+        key = digest(json.dumps([session_id,turn_id,role,text]))
         marker = home/'capture-receipts'/(key+'.json')
         if marker.exists(): return {}
         uttered_at=now()
