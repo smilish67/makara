@@ -31,6 +31,14 @@ def main():
             if any('makara/runtime/scripts/run_hook.py' in h.get('command','') for g in groups for h in g.get('hooks',[])):
                 print('{}');return
         print(json.dumps(handle(home,event),ensure_ascii=False));return
+    if action=='claude-hook':
+        # Claude Code plugin hook. No legacy Codex hook check: that file belongs to Codex.
+        from makara.hooks import handle
+        event=json.load(sys.stdin)
+        settings=home/'claude-code.json'
+        reader=json.loads(settings.read_text()).get('token_file') if settings.is_file() else None
+        reader=Path(reader) if reader else home/'agent-b.token'
+        print(json.dumps(handle(home,event,host='claude-code',reader_token=reader),ensure_ascii=False));return
     client=Client(home,token)
     if action=='capture-status':
         from makara.capture import resolve_target,plugin_enabled
@@ -40,14 +48,16 @@ def main():
                           'wiki_updates':'user_requested'},ensure_ascii=False));return
     if action=='status': result=client.request('status',{})
     elif action=='request': result=client.submit(argv[1],json.load(sys.stdin))
-    else: raise SystemExit('Use status, capture-status, request ACTION, mcp, or hook')
+    else: raise SystemExit('Use status, capture-status, request ACTION, mcp, hook, or claude-hook')
     print(json.dumps(result,ensure_ascii=False))
 
 
 if __name__=='__main__':
     try: main()
-    except (Error,OSError,ValueError) as exc:
-        if len(sys.argv)>1 and sys.argv[1]=='hook':
+    except Exception as exc:
+        if len(sys.argv)>1 and sys.argv[1] in ('hook','claude-hook'):
             print(json.dumps({'systemMessage':'Makara 연결/수집 실패. 저장을 확인하지 못했습니다.'},ensure_ascii=False))
-        else:
+        elif isinstance(exc,(Error,OSError,ValueError)):
             print(json.dumps({'saved':False,'error':str(exc)},ensure_ascii=False));sys.exit(1)
+        else:
+            raise

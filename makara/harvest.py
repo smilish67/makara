@@ -20,7 +20,7 @@ import sqlite3
 import sys
 import uuid
 
-from .capture import host_path, resolve_target, sanitize, strip_machine
+from .capture import CLIENT_BLOCKS, CLIENT_PREFIXES, host_path, resolve_target, sanitize, strip_machine
 from .client import Client
 from .core import atomic, digest, now
 
@@ -28,11 +28,9 @@ DEFAULT_HOSTS = ('claude', 'antigravity', 'opencode')
 HOSTS = (*DEFAULT_HOSTS, 'codex')
 HOST_LABEL = {'claude': 'Claude Code', 'antigravity': 'Antigravity', 'opencode': 'OpenCode', 'codex': 'Codex'}
 CHUNK = 20000
-# Client wrappers and harness notices; not something the owner typed.
-SKIP_PREFIXES = ('<command-name>', '<command-message>', '<command-args>', '<local-command-', '<bash-input>',
-                 '<bash-stdout>', '<bash-stderr>', '<task-notification>', '<user-memory-input>',
-                 'Caveat: The messages below were generated', '[Request interrupted')
-WRAPPER_BLOCKS = re.compile(r'<(system-reminder|ide_opened_file|ide_selection)>.*?</\1>', re.S)
+# Client wrappers and harness notices; shared with the live Claude Code hook.
+SKIP_PREFIXES = CLIENT_PREFIXES
+WRAPPER_BLOCKS = CLIENT_BLOCKS
 PRIVATE_MARK = '[비공개]'
 # Scratch folders would otherwise become throwaway project scopes.
 DEFAULT_EXCLUDED = ['/tmp']

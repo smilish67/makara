@@ -23,6 +23,10 @@ from makara.core import Error, atomic, digest
 from makara.memory import Honcho
 
 
+# Clients with live capture hooks; --project-dir opts the project into capture for them.
+CAPTURE_CLIENTS = ('auto', 'all', 'codex', 'agy', 'claude')
+
+
 def write_json(path, value):
     atomic(path, json.dumps(value, ensure_ascii=False, indent=2) + '\n')
 
@@ -125,12 +129,12 @@ def prepare(home, args):
                 providers.append('honcho')
         for principal in config['principals'].values():
             actions = {'owner': ['read', 'write', 'approve', 'delete']}
-            if args.client in ('auto', 'all', 'codex', 'agy'):
+            if args.client in CAPTURE_CLIENTS:
                 actions['agent-a'] = ['read', 'write']
             for action in actions.get(principal['id'], []):
                 if scope not in principal[action]:
                     principal[action].append(scope)
-        if args.client in ('auto', 'all', 'codex', 'agy'):
+        if args.client in CAPTURE_CLIENTS:
             projects[str(root)] = dict(target, enabled=True, scope=scope, include_children=target.get('include_children', True),
                                        allowed_providers=providers)
             projects[str(root)].pop('project_root', None)
@@ -138,7 +142,7 @@ def prepare(home, args):
     changed = before != json.dumps(config, sort_keys=True)
     if changed:
         write_json(config_path, config)
-    if (root and args.client in ('auto', 'all', 'codex', 'agy')) or not policy_file.exists():
+    if (root and args.client in CAPTURE_CLIENTS) or not policy_file.exists():
         write_json(policy_file, policy)
     return changed, config, token_file, scope
 
@@ -219,6 +223,19 @@ def _install_codex(home, destination, codex_bin, windows_app):
     subprocess.run([codex_bin, 'plugin', 'add', 'makara@makara-local', '--json'], check=True)
 
 
+def _install_claude_hooks(home, destination, claude_bin, token_file):
+    """Capture and context hooks as a Claude Code plugin from the local marketplace.
+
+    Review: `claude plugin list` and <marketplace>/claude-code/makara/hooks/hooks.json.
+    Undo: `claude plugin uninstall makara@makara-local`, then
+    `claude plugin marketplace remove makara-local`. settings.json is edited only by Claude Code.
+    """
+    # SessionStart reads with the same provider identity as the Claude Code MCP connection.
+    write_json(home / 'claude-code.json', {'token_file': str(token_file)})
+    subprocess.run([claude_bin, 'plugin', 'marketplace', 'add', str(destination)], check=True)
+    subprocess.run([claude_bin, 'plugin', 'install', 'makara@makara-local', '--scope', 'user'], check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--client', choices=['auto', 'all', 'codex', 'agy', 'claude', 'opencode', 'gemini', 'mcp'], default='auto',
@@ -285,6 +302,10 @@ def main():
                 _install_skill('~/.claude/skills/makara')
                 _write_mcp_snippet(home, provider, cfg)
                 subprocess.run([tools['claude'], 'mcp', 'add-json', 'makara', json.dumps(cfg)], check=False)
+                if args.windows_app:
+                    print('Claude Code hooks run only in Claude Code inside Linux/WSL; skipped for --windows-app.')
+                else:
+                    _install_claude_hooks(home, destination, tools['claude'], tf)
                 installed.append('claude')
             elif target == 'opencode':
                 provider = args.provider or 'openai'

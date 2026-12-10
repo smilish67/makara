@@ -4,7 +4,7 @@ Codex의 로컬 플러그인으로 프로젝트 위키를 조회하고, 이전 �
 
 ## 설치
 
-Claude Code에서는 실제 연결 상태를 확인했습니다. OpenCode 2.3.0에서는 설정 파일 등록을 확인했으며 연결 목록 표시는 아직 검증 중입니다.
+Claude Code에서는 실제 연결 상태와 [훅 수집](#claude-code-훅)을 확인했습니다. OpenCode 2.3.0에서는 설정 파일 등록을 확인했으며 연결 목록 표시는 아직 검증 중입니다.
 
 로컬 서비스는 Linux 또는 Windows WSL에서 Python 3.11 이상으로 실행합니다. Codex 플러그인을 선택할 때는 `codex plugin add`를 지원하는 Codex CLI도 필요합니다. Node 없이 설치하려면 소스를 받아 아래 명령을 실행합니다. GitHub의 **Code → Download ZIP**으로 받아 압축을 풀어도 됩니다.
 
@@ -31,6 +31,40 @@ python3 -c 'import json,pathlib,sys; p=pathlib.Path.home()/".local/share/makara/
 ```
 
 `--provider`는 조회 권한을 구분하는 데 사용합니다. 실행 호스트가 실제 사용하는 제공자와 일치시켜야 하며, 제공자를 바꾸면 그에 맞는 연결을 선택하세요. 기존 출처의 공개 범위는 자동으로 확대되지 않습니다. 스킬 파일 검색 방식과 자동 대화 수집은 각 호스트에 따라 다릅니다.
+
+## Claude Code 훅
+
+`--client claude`(또는 Claude Code가 설치된 PC의 기본 설치)는 스킬과 MCP에 더해 실시간 훅을 Claude Code 플러그인 `makara@makara-local`로 등록합니다. Linux·WSL에서 실행하는 Claude Code가 대상이며 `--windows-app`에서는 훅을 건너뜁니다. 한 프로젝트를 수집하려면 `--project-dir`를 함께 붙입니다.
+
+```sh
+python3 scripts/install_plugin.py --client claude --project-dir "/path/to/my-project"
+```
+
+설치기가 실행하는 등록 명령은 다음 두 줄입니다. 직접 실행해도 같습니다.
+
+```sh
+claude plugin marketplace add ~/.local/share/makara/plugin-marketplace
+claude plugin install makara@makara-local --scope user
+```
+
+훅 정의는 `~/.local/share/makara/plugin-marketplace/claude-code/makara/hooks/hooks.json`에 있고, 세 이벤트 모두 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/bridge.py" claude-hook`을 실행합니다. Claude Code는 이 폴더를 제자리에서 읽으므로 설치기를 다시 실행하면 다음 세션부터 새 코드가 적용됩니다.
+
+| 이벤트 | 하는 일 |
+|---|---|
+| `SessionStart` (새 세션, `/clear`, 압축 후) | 해당 프로젝트의 위키와 허용된 기억을 `additionalContext`로 넣습니다. Claude Code MCP 연결과 같은 제공자 권한으로 읽으며, 그 경로는 `~/.local/share/makara/claude-code.json`에 있습니다. |
+| `UserPromptSubmit` | 오너가 친 입력을 로컬 수집 큐에 넣습니다. 네트워크를 쓰지 않습니다. |
+| `Stop` | 그 입력에 대한 최종 응답을 같은 턴으로 큐에 넣습니다. |
+
+수집 규칙은 Codex·Antigravity 훅과 같은 코드를 씁니다. 허용한 프로젝트만 수집하고, `[비공개]`로 시작하는 입력부터 그 세션의 나머지는 넣지 않습니다. 도구 출력은 받지 않습니다. 멀티 에이전트 도구가 보낸 작업 지시와 알림, 백그라운드 작업 완료 알림, 웹훅 본문, 자동화 프롬프트처럼 다른 에이전트나 자동화가 보낸 입력은 그 응답과 함께 버립니다. 입력과 응답 수집은 로컬 파일만 쓰고 서비스 응답을 기다리지 않습니다. 세션 시작의 서비스 요청은 합쳐서 4초 안에 끝내며, 서비스가 꺼져 있거나 느리거나 오류가 나면 안내 문구만 남기고 맥락 없이 세션을 계속합니다. 어떤 경우에도 입력을 막는 종료 코드를 내지 않습니다.
+
+Codex 플러그인을 끄는 설정은 Claude Code 수집에 적용되지 않습니다. Claude Code에서 수집을 멈추려면 `claude plugin disable makara@makara-local`을, 완전히 되돌리려면 아래를 실행합니다. 설치기는 `~/.claude/settings.json`을 직접 고치지 않고, Claude Code가 `enabledPlugins`와 `extraKnownMarketplaces` 항목만 더하고 뺍니다.
+
+```sh
+claude plugin uninstall makara@makara-local
+claude plugin marketplace remove makara-local
+```
+
+서비스 홈을 기본값(`~/.local/share/makara`)이 아닌 곳에 두었다면 Claude Code를 실행하는 환경에도 같은 `MAKARA_HOME`을 설정해야 합니다.
 
 ## 대화 수집과 Honcho 선택
 

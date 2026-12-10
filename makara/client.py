@@ -12,8 +12,8 @@ MUTATIONS = {'source', 'capture-source', 'propose', 'approve', 'delete-source', 
 
 
 class Client:
-    def __init__(self, home, token_file, port=18765):
-        self.home, self.token_file, self.port = Path(home), Path(token_file).resolve(), port
+    def __init__(self, home, token_file, port=18765, timeout=30):
+        self.home, self.token_file, self.port, self.timeout = Path(home), Path(token_file).resolve(), port, timeout
         self.queue = self.home / 'outbox' / digest(str(self.token_file))[:16]
 
     def request(self, action, data):
@@ -21,7 +21,7 @@ class Client:
         req = Request(f'http://127.0.0.1:{self.port}/v1/{action}', data=raw,
                       headers={'Authorization': 'Bearer ' + self.token_file.read_text().strip(), 'Content-Type': 'application/json'})
         try:
-            with urlopen(req, timeout=30) as response:
+            with urlopen(req, timeout=self.timeout) as response:
                 return json.load(response)
         except HTTPError as exc:
             try:

@@ -81,6 +81,14 @@ _ORCA_NOTICE = re.compile(
 )
 
 
+# Claude Code wrappers and harness notices; not something the owner typed.
+CLIENT_PREFIXES = ('<command-name>', '<command-message>', '<command-args>', '<local-command-', '<bash-input>',
+                   '<bash-stdout>', '<bash-stderr>', '<task-notification>', '<user-memory-input>',
+                   'Caveat: The messages below were generated', '[Request interrupted',
+                   'This session is being continued from a previous conversation')
+CLIENT_BLOCKS = re.compile(r'<(system-reminder|ide_opened_file|ide_selection)>.*?</\1>', re.S)
+
+
 def is_orca_notice(source):
     role = source.get("conversation", {}).get("role")
     text = source["text"]
@@ -176,3 +184,16 @@ def strip_machine(text):
         except ValueError:
             pass
     return (remainder if removed else body), False
+
+
+def owner_turn(text):
+    """(owner_text, machine) for a live user prompt from any hook host.
+
+    Client wrappers (slash-command echoes, task notifications, system reminders)
+    and machine-made turns are not the owner's words; the answer to them is not
+    captured either.
+    """
+    text = CLIENT_BLOCKS.sub('', text or '').strip()
+    if not text or text.startswith(CLIENT_PREFIXES):
+        return '', True
+    return strip_machine(text)
