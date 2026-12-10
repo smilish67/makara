@@ -1,4 +1,5 @@
 """Owner attestations, deterministic automation, journaled requests and scoped context."""
+import contextlib
 import datetime as dt
 import json
 from pathlib import Path
@@ -7,6 +8,9 @@ import subprocess
 import time
 import uuid
 from .core import Store, Error, atomic, digest, now, require
+
+
+LOCK_FREE_READS = {'context', 'search', 'read', 'inspect-source', 'source-feed', 'proposals', 'status'}
 
 
 class KnowledgeStore(Store):
@@ -262,7 +266,9 @@ class KnowledgeStore(Store):
 
     def dispatch(self, principal, action, data):
         from .client import MUTATIONS
-        with self.lock():
+        # Pure reads see whole files (every write is an atomic rename), so they never
+        # queue behind the writer lock that background memory and capture work holds.
+        with (contextlib.nullcontext() if action in LOCK_FREE_READS else self.lock()):
             receipt = None
             if action in MUTATIONS:
                 require(isinstance(data.get('request_id'), str) and 1 <= len(data['request_id']) <= 200, 'request_id required')
@@ -308,8 +314,7 @@ class KnowledgeStore(Store):
                 cursor = data.get('after', '')
                 require(isinstance(cursor, str), 'Invalid cursor')
                 items = []
-                for path in (self.private/'sources').glob('*.json'):
-                    item = json.loads(path.read_text())
+                for item in self.all_sources():
                     if item['scope'] != data['scope'] or item.get('memory_retired'): continue
                     try: self.available(principal, item)
                     except Error: continue

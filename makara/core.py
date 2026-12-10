@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import threading
+import time
 import uuid
 
 
@@ -56,6 +58,45 @@ class Store:
         self.principals = principals
         self.vault.mkdir(parents=True, exist_ok=True)
         self.private.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self._sources_guard = threading.Lock()
+        self._sources = ({}, None, 0.0)  # (name -> (stat key, source), directory stamp, scanned at)
+
+    def all_sources(self):
+        """Every stored source, parsed once and reread only when its file changes.
+
+        Sources are written by atomic rename, which also changes the directory's
+        mtime. Callers must treat the returned dicts as read-only.
+        """
+        directory = self.private / 'sources'
+        with self._sources_guard:
+            cache, stamp, scanned = self._sources
+            try:
+                current = directory.stat().st_mtime_ns
+            except FileNotFoundError:
+                return []
+            # A rescan costs one stat per file; skip it while nothing in the folder moved.
+            if current == stamp and time.monotonic() - scanned < 2:
+                return [item for _, item in cache.values()]
+            started = time.monotonic()
+            fresh = {}
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if not entry.name.endswith('.json'):
+                        continue
+                    try:
+                        info = entry.stat()
+                    except FileNotFoundError:
+                        continue
+                    key = (info.st_mtime_ns, info.st_size, info.st_ino)
+                    hit = cache.get(entry.name)
+                    if hit is None or hit[0] != key:
+                        try:
+                            hit = (key, json.loads(Path(entry.path).read_text()))
+                        except (FileNotFoundError, ValueError):
+                            continue
+                    fresh[entry.name] = hit
+            self._sources = (fresh, current, started)
+            return [item for _, item in fresh.values()]
 
     @contextlib.contextmanager
     def lock(self):

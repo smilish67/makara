@@ -82,8 +82,7 @@ def sweep(store):
 
 def eligible(store, principal, scope):
     sources = []
-    for path in (store.private/'sources').glob('*.json'):
-        source = json.loads(path.read_text())
+    for source in store.all_sources():
         if source['scope'] != scope or source['subject'] != principal['subject']: continue
         if source.get('memory_retired') or source.get('origin') == 'orca_notification': continue
         if 'honcho' not in source.get('allowed_providers', []): continue

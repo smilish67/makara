@@ -149,3 +149,43 @@ class MemoryTests(unittest.TestCase):
     def test_remote_memory_requires_explicit_configuration(self):
         with self.assertRaises(memory.Error): memory.Honcho({'base_url':'http://example.com'})
         with self.assertRaises(memory.Error): memory.Honcho({'base_url':'https://example.com'})
+
+
+class SourceIndexTests(unittest.TestCase):
+    """Background memory work holds the writer lock; reads must not queue behind it."""
+    setUp = MemoryTests.setUp
+    call = MemoryTests.call
+    add = MemoryTests.add
+
+    def test_index_follows_new_changed_and_removed_sources(self):
+        first = self.add('One', 'a')
+        self.assertEqual([s['id'] for s in self.store.all_sources()], [first['id']])
+        second = self.add('Two', 'b')
+        self.assertEqual({s['id'] for s in self.store.all_sources()}, {first['id'], second['id']})
+        changed = dict(self.store.load('sources', first['id']), memory_retired={'reason': 'test'})
+        self.store.save('sources', changed)
+        self.assertIn('memory_retired', next(s for s in self.store.all_sources() if s['id'] == first['id']))
+        (self.store.private / 'sources' / (second['id'] + '.json')).unlink()
+        self.assertEqual([s['id'] for s in self.store.all_sources()], [first['id']])
+        self.assertEqual([s['id'] for s in memory.eligible(self.store, self.owner, 'projects/demo')], [])
+
+    def test_reads_do_not_wait_for_the_writer_lock(self):
+        self.add('Fact', 'a')
+        held, release = threading.Event(), threading.Event()
+        def background():
+            with self.store.lock():
+                held.set(); release.wait(5)
+        worker = threading.Thread(target=background); worker.start(); held.wait(5)
+        try:
+            started = time.monotonic()
+            self.store.dispatch(self.owner, 'context', {'scopes': ['projects/demo']})
+            self.store.dispatch(self.owner, 'source-feed', {'scope': 'projects/demo'})
+            self.store.dispatch(self.owner, 'status', {})
+            self.assertLess(time.monotonic() - started, 1)
+            done = threading.Event()
+            writer = threading.Thread(target=lambda: (self.add('Later', 'b'), done.set())); writer.start()
+            self.assertFalse(done.wait(0.3))  # Writes still take the lock.
+        finally:
+            release.set(); worker.join()
+        writer.join(5)
+        self.assertTrue(done.is_set())
